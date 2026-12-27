@@ -1,0 +1,55 @@
+name: Atualizar dados
+on:
+  schedule:
+    - cron: '43 8 * * *' # 5h43 em João Pessoa
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  actions: write
+concurrency: dados
+jobs:
+  dados:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recuperar os dados anteriores
+        run: git clone -q --depth 1 --branch dados https://github.com/${{ github.repository }} saida || mkdir saida
+      - name: Voos registrados na ANAC
+        id: anac
+        continue-on-error: true
+        run: |
+          # Uma tentativa por dia, identificada. Se a ANAC recusar, os dados anteriores ficam.
+          curl -sSL --fail-with-body --compressed --max-time 300 -A 'rasante-dados/1.0 (+https://github.com/${{ github.repository }})' \
+            -o registros.csv -w 'HTTP %{http_code}, %{content_type}, %{size_download} bytes\n' \
+            https://sistemas.anac.gov.br/sas/registros/registros/registros.csv || { head -c 600 registros.csv; exit 1; }
+          python3 gerar.py voos registros.csv saida
+      - name: Rotas por código de voo
+        id: rotas
+        continue-on-error: true
+        run: |
+          git clone -q --depth 1 https://github.com/vradarserver/standing-data base
+          python3 gerar.py rotas base saida
+      - name: Publicar
+        run: |
+          python3 - '${{ steps.anac.outcome }}' '${{ steps.rotas.outcome }}' <<'PY'
+          import datetime, json, pathlib, sys
+          f = pathlib.Path('saida/status.json'); s = json.loads(f.read_text()) if f.exists() else {}
+          agora = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+          for nome, r in zip(('voos', 'rotas'), sys.argv[1:]):
+              s.setdefault(nome, {})['tentativa'] = agora
+              s[nome]['ok'] = r == 'success'
+              if r == 'success': s[nome]['atualizado'] = agora
+          f.write_text(json.dumps(s, indent=1)); print(s)
+          PY
+          cd saida && rm -rf .git && git init -q -b dados
+          git config user.name 'github-actions[bot]' && git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A && git commit -qm "Dados de $(date -u +%F)"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" dados
+      - name: Manter a rotina ligada
+        # O GitHub desliga rotinas de repositórios públicos sem atividade.
+        run: gh api -X PUT repos/${{ github.repository }}/actions/workflows/diario.yml/enable
