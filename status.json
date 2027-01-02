@@ -1,0 +1,11 @@
+{
+ "voos": {
+  "tentativa": "2027-01-02T15:48Z",
+  "ok": false
+ },
+ "rotas": {
+  "tentativa": "2027-01-02T15:48Z",
+  "ok": true,
+  "atualizado": "2027-01-02T15:48Z"
+ }
+}
